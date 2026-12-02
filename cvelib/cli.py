@@ -25,7 +25,9 @@ CONTEXT_SETTINGS = {
 def validate_cve(ctx: click.Context, param: click.Parameter, value: Optional[str]) -> Optional[str]:
     if value is None:
         return None
-    if not CVE_RE.match(value):
+    # Match the whole argument: re.match() only anchors at the start, so a
+    # value such as ``CVE-2024-1234/extra`` would otherwise be accepted.
+    if not CVE_RE.fullmatch(value):
         raise click.BadParameter("invalid CVE ID.")
     return value
 
@@ -35,8 +37,9 @@ def validate_year(
 ) -> Optional[str]:
     if value is None:
         return None
-    # Hopefully this code won't be around in year 10,000.
-    if not re.match(r"^[1-9]\d{3}$", value):
+    # Hopefully this code won't be around in year 10,000.  fullmatch also
+    # rejects a trailing newline, which ``$`` accepts before end-of-string.
+    if not re.fullmatch(r"[1-9]\d{3}", value):
         raise click.BadParameter("invalid year.")
     return value
 
