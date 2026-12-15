@@ -1,5 +1,6 @@
 import json
 import os
+from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
@@ -65,6 +66,16 @@ class CveRecord:
             )
 
 
+@dataclass(frozen=True)
+class RateLimit:
+    """Optional rate limit information from one response. Reset is measured in seconds."""
+
+    limit: Optional[int] = None
+    policy: Optional[str] = None
+    remaining: Optional[int] = None
+    reset: Optional[int] = None
+
+
 class CveApi:
     ENVS = {
         "prod": "https://cveawg.mitre.org/api/",
@@ -94,6 +105,26 @@ class CveApi:
             if not url:
                 raise ValueError("Missing URL for CVE API")
         self.url = url
+        self.rate_limit = RateLimit()
+
+    @staticmethod
+    def _get_rate_limit(response: requests.Response) -> RateLimit:
+        def read_integer(name: str) -> Optional[int]:
+            value = response.headers.get(name, "").strip()
+            if not value.isascii() or not value.isdecimal():
+                return None
+            try:
+                return int(value)
+            except ValueError:
+                # The value may exceed Python's integer string conversion limit.
+                return None
+
+        return RateLimit(
+            limit=read_integer("RateLimit-Limit"),
+            policy=response.headers.get("RateLimit-Policy", "").strip() or None,
+            remaining=read_integer("RateLimit-Remaining"),
+            reset=read_integer("RateLimit-Reset"),
+        )
 
     def _http_request(self, method: str, path: str, **kwargs) -> requests.Response:
         url = urljoin(self.url, path)
@@ -102,7 +133,10 @@ class CveApi:
             "CVE-API-ORG": self.org,
             "CVE-API-USER": self.username,
         }
+        # A failed connection must not leave the previous response's quota in place.
+        self.rate_limit = RateLimit()
         response = requests.request(method=method, url=url, timeout=60, headers=headers, **kwargs)
+        self.rate_limit = self._get_rate_limit(response)
         response.raise_for_status()
         return response
 

@@ -235,6 +235,7 @@ See `-h/--help` of any command for a complete list of sub-commands and options.
 import os
 from cvelib.cve_api import CveApi
 
+
 def fetch_cve_record(cve_id: str) -> dict:
     cve_api = CveApi(
         username=os.getenv("CVE_USER"),
@@ -244,6 +245,11 @@ def fetch_cve_record(cve_id: str) -> dict:
     cve = cve_api.show_cve_record(cve_id)
     return cve
 ```
+
+After each request, `cve_api.rate_limit` exposes the latest response's optional rate limit headers,
+including those on HTTP errors. `limit`, `remaining`, and `reset` are integers. `reset` is the number of
+seconds until the quota resets. `policy` is the server's policy string. Missing or invalid values are
+`None`. All four fields are `None` before the first request or if a request receives no response.
 
 For more information, see the individual methods defined in the
 [`CveApi` interface](https://github.com/RedHatProductSecurity/cvelib/blob/master/cvelib/cve_api.py).

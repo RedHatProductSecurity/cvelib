@@ -5,6 +5,7 @@ from pathlib import Path
 from unittest import mock
 
 import pytest
+import requests
 
 from cvelib import __version__
 from cvelib.cve_api import CveApi, CveRecord, CveRecordValidationError
@@ -93,6 +94,72 @@ class TestGeneratorMetadata:
             result = CveApi._add_generator(cve_json)
             assert "x_generator" in result
             assert result["x_generator"] == original_value
+
+
+@mock.patch("cvelib.cve_api.requests.request")
+def test_rate_limit_per_page(request):
+    api = CveApi("", "", "")
+    first = requests.Response()
+    first.status_code = 200
+    first.headers.update(
+        {
+            "ratelimit-limit": "100",
+            "RateLimit-Policy": "100;w=60",
+            "RateLimit-Remaining": "0",
+            "RATELIMIT-RESET": "12",
+            "X-Unrelated": "ignored",
+        }
+    )
+    first._content = b'{"cve_ids": [{"page": 1}], "nextPage": 2}'
+    second = requests.Response()
+    second.status_code = 200
+    second._content = b'{"cve_ids": [{"page": 2}]}'
+    request.side_effect = [first, second]
+
+    initial = api.rate_limit
+    pages = api.list_cves()
+    assert next(pages) == {"page": 1}
+    assert vars(api.rate_limit) == {"limit": 100, "policy": "100;w=60", "remaining": 0, "reset": 12}
+    assert next(pages) == {"page": 2}
+    assert api.rate_limit == initial
+    assert request.call_count == 2
+
+
+@mock.patch("cvelib.cve_api.requests.request")
+def test_rate_limit_on_http_error(request):
+    api = CveApi("", "", "")
+    response = requests.Response()
+    response.status_code = 429
+    response.headers.update(
+        {"RateLimit-Limit": "unknown", "RateLimit-Remaining": "0", "RateLimit-Reset": "30"}
+    )
+    request.return_value = response
+
+    with pytest.raises(requests.HTTPError) as exc:
+        api.count_cves()
+
+    assert exc.value.response is response
+    assert vars(api.rate_limit) == {"limit": None, "policy": None, "remaining": 0, "reset": 30}
+    request.assert_called_once()
+
+
+@mock.patch("cvelib.cve_api.requests.request")
+def test_rate_limit_invalid_values_and_connection_error(request):
+    api = CveApi("", "", "")
+    response = requests.Response()
+    response.status_code = 200
+    response.headers.update(
+        {"RateLimit-Limit": "50", "RateLimit-Remaining": "-1", "RateLimit-Reset": "1.5"}
+    )
+    request.side_effect = [response, requests.ConnectionError()]
+
+    assert api._get("cve_count") is response
+    assert api.rate_limit.limit == 50
+    assert api.rate_limit.remaining is None
+    assert api.rate_limit.reset is None
+    with pytest.raises(requests.ConnectionError):
+        api._get("cve_count")
+    assert api.rate_limit.limit is None
 
 
 def test_count_cves():
